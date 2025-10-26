@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Python Real-Time Chat</title>
+    <!-- Load Tailwind CSS from CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Socket.IO Client -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+    <style>
+        /* Custom styles for chat scroll and message display */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #cfbaf7;
+        }
+        #chat-window {
+            height: 400px;
+            overflow-y: auto;
+            list-style: none;
+            padding: 1rem;
+            margin: 0;
+            background-color: rgba(255, 255, 255, 0.719);
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+        }
+        #chat-window li {
+            padding: 0.5rem 0.75rem;
+            margin-bottom: 0.5rem;
+            border-radius: 0.5rem;
+            background-color: #fbfcfe;
+            word-wrap: break-word;
+        }
+        #chat-window li:nth-child(even) {
+            background-color: #cfbaf7;
+        }
+        .sender-id {
+            font-weight: 600;
+            color: blue;
+            margin-right: 0.5rem;
+        }
+        .timestamp {
+            font-size: 0.75rem;
+            color: #6b7280;
+            float: right;
+            margin-left: 1rem;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- Authentication Container -->
+    <div id="auth-container" class="w-full max-w-md bg-white p-8 rounded-xl shadow-2xl transition-all duration-300">
+        <h2 class="text-3xl font-bold mb-6 text-center text-gray-800">Welcome to Chat </h2>
+        
+        <!-- Login Form -->
+        <form id="login-form" class="space-y-4">
+            <h3 class="text-xl font-semibold text-gray-700 text-center">Log In / Register</h3>
+            <div>
+                <input type="text" id="login-username" placeholder="Choose a Username" required
+                       class="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 transition duration-150">
+            </div>
+            <!-- Password field is included for aesthetic completeness but ignored by the Flask backend -->
+            <div>
+                <input type="password" id="login-password" placeholder="Password (Ignored by Server)"
+                       class="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 transition duration-150">
+            </div>
+            <button type="submit"
+                    class="w-full bg-blue-600 text-white p-3 rounded-lg font-semibold hover:bg-blue-700 transition duration-200 shadow-md">
+                Log In & Join Chat
+            </button>
+        </form>
+
+        <p id="auth-message" class="mt-4 text-center text-red-500 font-medium"></p>
+        
+        <!-- Placeholder for Register Form (kept hidden for simplicity) -->
+        <form id="register-form" class="hidden"></form>
+
+    </div>
+
+    <!-- Chat Container -->
+    <div id="chat-container" class="w-full max-w-2xl hidden flex flex-col h-[500px] bg-white rounded-xl shadow-2xl">
+        
+        <!-- Header -->
+        <header class="p-4 bg-gray-800 text-white rounded-t-xl flex justify-between items-center shadow-lg">
+            <h1 class="text-xl font-bold">Python Real-Time Chat</h1>
+            <div class="text-sm">
+                Logged in as: <span id="current-user" class="font-semibold text-green-300"></span>
+                <button onclick="logout()" class="ml-4 text-red-400 hover:text-red-300 transition duration-150">Logout</button>
+            </div>
+        </header>
+
+        <!-- Message Window -->
+        <ul id="chat-window" class="flex-grow">
+            <!-- Messages will be appended here -->
+        </ul>
+
+        <!-- Input Form -->
+        <form id="chat-form" class="p-4 border-t border-gray-200 flex space-x-3">
+            <input id="input" autocomplete="off" placeholder="Type a message..."
+                   class="flex-grow p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+            <button type="submit"
+                    class="bg-green-500 text-white p-3 rounded-lg font-semibold hover:bg-green-600 transition duration-200 shadow-md">
+                Send
+            </button>
+        </form>
+
+    </div>
+
+    <script>
+        // --- Client-Side JS (Must match Python logic) ---
+
+        const chatContainer = document.getElementById('chat-container');
+        const authContainer = document.getElementById('auth-container');
+        const loginForm = document.getElementById('login-form');
+        const authMessage = document.getElementById('auth-message');
+        const currentUserSpan = document.getElementById('current-user');
+        const chatForm = document.getElementById('chat-form');
+        const input = document.getElementById('input');
+        const messages = document.getElementById('chat-window');
+        
+        let socket = null;
+
+        // --- Core Authentication Handler ---
+        
+        loginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = document.getElementById('login-username').value.trim();
+            
+            if (!username) {
+                authMessage.textContent = 'Please enter a username.';
+                return;
+            }
+
+            // Simple sanitation to prevent errors
+            if (username.length > 20) {
+                 authMessage.textContent = 'Username is too long.';
+                return;
+            }
+
+            authMessage.textContent = 'Logging in...';
+
+            try {
+                // Send HTTP request to /api/auth/login route in app.py
+                const response = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: username }) 
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    // Success: Server has set a session cookie. Now, connect the socket.
+                    initChat(data.username); 
+                } else {
+                    // Handle server-side validation error
+                    authMessage.textContent = data.message || 'Login failed.';
+                }
+            } catch (error) {
+                // Handle network error (e.g., server is down)
+                authMessage.textContent = 'Could not connect to the Python server (Is it running on port 5000?).';
+                console.error(error);
+            }
+        });
+
+        // --- Logout Function ---
+        function logout() {
+            // Because Flask uses simple session cookies, reloading the page 
+            // is the quickest way to force a new authentication attempt.
+            window.location.reload(); 
+        }
+
+        // --- Chat Initialization and Socket Logic ---
+
+        function initChat(username) {
+            
+            // 1. Switch views
+            authContainer.style.display = 'none';
+            chatContainer.style.display = 'flex'; // Use flex for vertical layout
+            currentUserSpan.textContent = username;
+            messages.innerHTML = ''; 
+
+            // 2. Connect Socket.IO (Flask handles the session authentication automatically)
+            // Note: Since we are running on port 5000, we must specify the connection URI.
+            socket = io('http://127.0.0.1:5000'); 
+            
+            // Handle connection error
+            socket.on('connect_error', (error) => {
+                console.error("Socket connection failed:", error);
+                alert('Could not establish real-time connection. Check server logs.');
+            });
+
+
+            // 3. Handle sending a message
+            chatForm.addEventListener('submit', function(e) {
+                e.preventDefault();
+                const msgText = input.value.trim();
+
+                if (msgText && socket && socket.connected) {
+                    // Emit message to the server
+                    socket.emit('chat message', { text: msgText });
+                    input.value = '';
+                }
+            });
+
+            // 4. Handle receiving a chat message
+            socket.on('chat message', function(msg) {
+                const item = document.createElement('li');
+                item.innerHTML = `
+                    <span class="sender-id">[${msg.senderUsername}]</span>
+                    ${msg.text}
+                    <span class="timestamp">${msg.timestamp}</span>
+                `;
+                messages.appendChild(item);
+                messages.scrollTop = messages.scrollHeight;
+            });
+            
+            // 5. Handle system messages (user join/leave)
+            socket.on('system message', function(text) {
+                const item = document.createElement('li');
+                // Styling the system message visually different
+                item.className = 'text-center font-medium bg-yellow-100 text-yellow-800';
+                item.textContent = text;
+                messages.appendChild(item);
+                messages.scrollTop = messages.scrollHeight;
+            });
+        }
+    </script>
+</body>
+</html>
